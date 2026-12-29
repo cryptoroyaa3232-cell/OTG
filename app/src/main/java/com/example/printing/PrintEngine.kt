@@ -143,15 +143,10 @@ class PrintEngine(
 
       val initBytes = driver.buildInitBytes(config)
       val finishBytes = driver.buildFinishBytes(config)
-
-      // Send initialization once
-      session.writeChunked(
-        data = initBytes,
-        isCancelled = isCancelledCheck,
-        onBytesSent = { delta -> bytesSent += delta },
-      )
+      var initSent = false
 
       // Stream render -> encode -> transfer page-by-page so RAM stays bounded even for long PDFs
+      // and ZERO bytes are sent over USB if page 1 rendering fails.
       for (copyNum in 1..safeCopies) {
         activeCopy = copyNum
         for ((idx, pageIndex) in pageIndices.withIndex()) {
@@ -187,17 +182,30 @@ class PrintEngine(
               bitmap.recycle()
             }
 
-          // Maintain accurate progressive totalBytes estimate as pages stream out
+          // Maintain accurate progressive totalBytes estimate before transmitting the first byte
           val remainingPagesThisCopy = pageIndices.size - (idx + 1)
           val remainingCopies = safeCopies - copyNum
           val avgPageSize =
             if (pagesCompleted == 0) payload.size.toLong()
             else ((bytesSent - initBytes.size.toLong()).coerceAtLeast(0L) + payload.size.toLong()) / (pagesCompleted + 1)
+          val pendingInit = if (!initSent) initBytes.size.toLong() else 0L
           totalBytes =
             bytesSent +
+              pendingInit +
               payload.size.toLong() +
               (remainingPagesThisCopy + remainingCopies * pageIndices.size) * avgPageSize +
               (remainingCopies + 1) * finishBytes.size.toLong()
+
+          if (!initSent) {
+            if (initBytes.isNotEmpty()) {
+              session.writeChunked(
+                data = initBytes,
+                isCancelled = isCancelledCheck,
+                onBytesSent = { delta -> bytesSent += delta },
+              )
+            }
+            initSent = true
+          }
 
           emitLog(
             "Sending page ${idx + 1}/${pageIndices.size}, copy $copyNum/$safeCopies (${payload.size} B)...",

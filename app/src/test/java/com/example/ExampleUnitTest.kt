@@ -61,15 +61,21 @@ class OtgPrintUnitTest {
 
     val printerIface = UsbInterfaceInfo(1, 0, interfaceClass = 0x07, interfaceSubclass = 0x01, interfaceProtocol = 0x02, listOf(bulkOut, bulkIn))
 
-    // Regression: "LaserJet 5800", "Pixma 8000", "Sharp MX-2640" must NOT be classified as ESC/POS thermal!
-    val laser5800 = CompatibilityEvaluator.evaluate(0x03F0, 0x1234, "LaserJet 5800", listOf(printerIface))
-    assertEquals(CompatibilityStatus.COMPATIBLE_USB_PRINTER_CLASS, laser5800.status)
-    assertEquals(DriverId.USB_PRINTER_CLASS, laser5800.recommendedDriver)
-    assertEquals(1, laser5800.matchedInterfaceId)
-    assertEquals(0x07, laser5800.matchedInterfaceClass)
+    // Regression: Canon MF3010 (04A9:2759, UFR II LT/CAPT) and HP LaserJet 5800 must be strictly blocked!
+    val mf3010 = CompatibilityEvaluator.evaluate(0x04A9, 0x2759, "MF3010", listOf(printerIface))
+    assertEquals(CompatibilityStatus.INCOMPATIBLE_NO_DRIVER, mf3010.status)
+    assertNull(mf3010.recommendedDriver)
 
+    val laser5800 = CompatibilityEvaluator.evaluate(0x03F0, 0x1234, "LaserJet 5800", listOf(printerIface))
+    assertEquals(CompatibilityStatus.INCOMPATIBLE_NO_DRIVER, laser5800.status)
+    assertNull(laser5800.recommendedDriver)
+
+    // Generic Class 0x07 printer without proprietary vendor/model pattern -> USB Printer Class
     val sharp = CompatibilityEvaluator.evaluate(0x04DD, 0x9999, "Sharp MX-2640", listOf(printerIface))
     assertEquals(CompatibilityStatus.COMPATIBLE_USB_PRINTER_CLASS, sharp.status)
+    assertEquals(DriverId.USB_PRINTER_CLASS, sharp.recommendedDriver)
+    assertEquals(1, sharp.matchedInterfaceId)
+    assertEquals(0x07, sharp.matchedInterfaceClass)
 
     // Epson TM-T20II thermal printer -> ESC/POS
     val epsonResult = CompatibilityEvaluator.evaluate(0x04B8, 0x0E15, "TM-T20II", listOf(printerIface))
@@ -144,5 +150,34 @@ class OtgPrintUnitTest {
       }
       assertTrue("${id.label} stub must throw UnsupportedOperationException", threw)
     }
+  }
+
+  @Test
+  fun `jump to page parser handles english persian arabic digits and rejects invalid input`() {
+    assertEquals(3, com.example.presentation.parseJumpPageInput("3", totalPages = 8))
+    assertEquals(5, com.example.presentation.parseJumpPageInput(" ۵ ", totalPages = 8))
+    assertEquals(7, com.example.presentation.parseJumpPageInput("٧", totalPages = 8))
+    assertNull(com.example.presentation.parseJumpPageInput("0", totalPages = 8))
+    assertNull(com.example.presentation.parseJumpPageInput("9", totalPages = 8))
+    assertNull(com.example.presentation.parseJumpPageInput("abc", totalPages = 8))
+    assertNull(com.example.presentation.parseJumpPageInput("", totalPages = 8))
+  }
+
+  @Test
+  fun `page edit crop helpers detect crop and reset only crop bounds`() {
+    val edited =
+      com.example.domain.PageEditOptions(
+        rotationDegrees = 90,
+        brightness = 12,
+        cropLeft = 0.1f,
+        cropTop = 0.2f,
+        cropRight = 0.9f,
+        cropBottom = 0.8f,
+      )
+    assertTrue(edited.hasCrop)
+    val cleared = edited.resetCrop()
+    assertFalse(cleared.hasCrop)
+    assertEquals(90, cleared.rotationDegrees)
+    assertEquals(12, cleared.brightness)
   }
 }

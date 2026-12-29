@@ -46,13 +46,22 @@ object PageEditor {
       return ensureWidthMultipleOf8(source)
     }
 
-    // 0. Optional real whitespace trimming before geometry/scaling
+    // 0. Optional real whitespace trimming & manual normalized crop before geometry/scaling
     val trimmed = if (options.autoTrimMargins) autoTrimWhitespace(source) else source
+    val cropped =
+      if (options.hasCrop) {
+        applyCrop(trimmed, options.cropLeft, options.cropTop, options.cropRight, options.cropBottom)
+      } else {
+        trimmed
+      }
+    if (trimmed !== source && trimmed !== cropped) {
+      trimmed.recycle()
+    }
 
     // 1. Apply rotation and horizontal mirror
-    val transformed = applyGeometry(trimmed, options.rotationDegrees, options.mirrorHorizontal)
-    if (trimmed !== source && trimmed !== transformed) {
-      trimmed.recycle()
+    val transformed = applyGeometry(cropped, options.rotationDegrees, options.mirrorHorizontal)
+    if (cropped !== source && cropped !== transformed) {
+      cropped.recycle()
     }
 
     // 2. Determine target canvas width (byte-aligned) respecting orientation
@@ -265,6 +274,32 @@ object PageEditor {
 
     if (cropW >= w && cropH >= h) return source
     return Bitmap.createBitmap(source, left, top, cropW, cropH)
+  }
+
+  /**
+   * Crops the source bitmap using normalized coordinates (0f..1f), clamping to a safe minimum size
+   * so invalid drag ranges can never collapse or throw IllegalArgumentException.
+   */
+  fun applyCrop(
+    source: Bitmap,
+    leftRatio: Float,
+    topRatio: Float,
+    rightRatio: Float,
+    bottomRatio: Float,
+  ): Bitmap {
+    val w = source.width
+    val h = source.height
+    if (w <= 8 || h <= 8) return source
+    val l = leftRatio.coerceIn(0f, 0.90f)
+    val t = topRatio.coerceIn(0f, 0.90f)
+    val r = rightRatio.coerceIn((l + 0.08f).coerceAtMost(1f), 1f)
+    val b = bottomRatio.coerceIn((t + 0.08f).coerceAtMost(1f), 1f)
+    val x = (l * w).roundToInt().coerceIn(0, w - 4)
+    val y = (t * h).roundToInt().coerceIn(0, h - 4)
+    val cropW = ((r - l) * w).roundToInt().coerceIn(4, w - x)
+    val cropH = ((b - t) * h).roundToInt().coerceIn(4, h - y)
+    if (x == 0 && y == 0 && cropW == w && cropH == h) return source
+    return Bitmap.createBitmap(source, x, y, cropW, cropH)
   }
 
   private fun applyGeometry(source: Bitmap, rotationDegrees: Int, mirrorHorizontal: Boolean): Bitmap {

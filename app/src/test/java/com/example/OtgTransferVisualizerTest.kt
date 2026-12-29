@@ -9,11 +9,18 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.LayoutDirection
 import com.example.core.AppLanguage
 import com.example.core.AppStringsProvider
+import com.example.domain.CompatibilityStatus
+import com.example.domain.DriverId
 import com.example.domain.PrintJobProgress
 import com.example.domain.PrintStage
+import com.example.domain.UsbDeviceInfo
+import com.example.domain.UsbEndpointInfo
+import com.example.domain.UsbInterfaceInfo
 import com.example.presentation.PrintStatusScreen
 import com.example.ui.theme.OtgPrintTheme
 import org.junit.Assert.assertFalse
@@ -31,7 +38,7 @@ class OtgTransferVisualizerTest {
   @get:Rule val composeTestRule = createComposeRule()
 
   @Test
-  fun `transfer visualizer hides on idle and renders safely across active and terminal stages`() {
+  fun `otg card stays visible on idle hides sheet until printing and animates safely in rtl and ltr`() {
     val bmp = Bitmap.createBitmap(64, 96, Bitmap.Config.ARGB_8888).apply {
       eraseColor(Color.WHITE)
       setPixel(32, 48, Color.BLACK)
@@ -39,6 +46,32 @@ class OtgTransferVisualizerTest {
     val progressState = mutableStateOf(PrintJobProgress(stage = PrintStage.IDLE))
     val layoutDirState = mutableStateOf(LayoutDirection.Rtl)
     val bitmapState = mutableStateOf<Bitmap?>(bmp)
+    val deviceState = mutableStateOf<UsbDeviceInfo?>(null)
+    var openedDevices = false
+    var requestedPerm = false
+
+    val sampleBulkOut = UsbEndpointInfo(0x01, type = 2, direction = 0, maxPacketSize = 64, isBulkOut = true, isBulkIn = false)
+    val compatibleNoPerm =
+      UsbDeviceInfo(
+        systemDeviceName = "/dev/bus/usb/001/002",
+        displayName = "TM-T20II",
+        manufacturerName = "Epson",
+        productName = "TM-T20II",
+        vendorId = 0x04B8,
+        productId = 0x0E15,
+        deviceClass = 0x00,
+        deviceSubclass = 0x00,
+        deviceProtocol = 0x00,
+        hasPermission = false,
+        interfaces = listOf(UsbInterfaceInfo(0, 0, 0x07, 0x01, 0x02, listOf(sampleBulkOut))),
+        compatibility = CompatibilityStatus.COMPATIBLE_ESC_POS,
+        recommendedDriver = DriverId.ESC_POS,
+        matchedInterfaceId = 0,
+        matchedAlternateSetting = 0,
+        matchedInterfaceClass = 0x07,
+        bulkOutEndpointAddress = 0x01,
+        bulkInEndpointAddress = null,
+      )
 
     composeTestRule.mainClock.autoAdvance = false
     composeTestRule.setContent {
@@ -53,16 +86,40 @@ class OtgTransferVisualizerTest {
             onRetry = {},
             previewBitmap = bitmapState.value,
             printerLabel = "XP-58",
+            activeDevice = deviceState.value,
+            onOpenDevices = { openedDevices = true },
+            onRequestPermission = { requestedPerm = true },
           )
         }
       }
     }
 
+    // Idle disconnected state: card is ALWAYS visible, traveling paper sheet is hidden
     repeat(10) { composeTestRule.mainClock.advanceTimeBy(16) }
-    composeTestRule.onNodeWithTag("otg_transfer_visualizer").assertDoesNotExist()
+    composeTestRule.onNodeWithTag("otg_transfer_visualizer").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("otg_transfer_sheet", useUnmergedTree = true).assertDoesNotExist()
+    composeTestRule.onNodeWithTag("otg_open_devices_button").assertIsDisplayed().performClick()
+    assertTrue(openedDevices)
 
-    // Active transferring state with real preview Bitmap in RTL
+    // Attach real compatible device without permission -> permission action + expandable technical details
     composeTestRule.runOnUiThread {
+      deviceState.value = compatibleNoPerm
+      Snapshot.sendApplyNotifications()
+    }
+    repeat(16) { composeTestRule.mainClock.advanceTimeBy(16) }
+    composeTestRule.onNodeWithText("04B8:0E15").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("otg_request_permission_button").assertIsDisplayed().performClick()
+    assertTrue(requestedPerm)
+    composeTestRule.onNodeWithTag("otg_details_toggle").performClick()
+    repeat(24) { composeTestRule.mainClock.advanceTimeBy(16) }
+    composeTestRule.onNodeWithTag("otg_technical_details").assertIsDisplayed()
+    composeTestRule.onNodeWithText("ESC/POS").assertIsDisplayed()
+
+    // Collapse details and start active transfer in RTL
+    composeTestRule.onNodeWithTag("otg_details_toggle").performClick()
+    repeat(20) { composeTestRule.mainClock.advanceTimeBy(16) }
+    composeTestRule.runOnUiThread {
+      deviceState.value = compatibleNoPerm.copy(hasPermission = true)
       progressState.value =
         PrintJobProgress(
           stage = PrintStage.TRANSFERRING,
@@ -80,6 +137,11 @@ class OtgTransferVisualizerTest {
     val bounds = activeNode.fetchSemanticsNode().boundsInRoot
     assertTrue("Expected positive height, got $bounds", bounds.height > 80f)
     activeNode.assertIsDisplayed()
+    val rtlSheetBounds = composeTestRule.onNodeWithTag("otg_transfer_sheet", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    assertTrue(
+      "Expected RTL sheet inside visualizer bounds: sheet=$rtlSheetBounds viz=$bounds",
+      rtlSheetBounds.left >= bounds.left - 8f && rtlSheetBounds.right <= bounds.right + 8f,
+    )
 
     // Switch to LTR and fallback null Bitmap safely
     composeTestRule.runOnUiThread {
@@ -89,7 +151,12 @@ class OtgTransferVisualizerTest {
       Snapshot.sendApplyNotifications()
     }
     repeat(30) { composeTestRule.mainClock.advanceTimeBy(16) }
-    composeTestRule.onNodeWithTag("otg_transfer_visualizer").assertIsDisplayed()
+    val ltrVizBounds = composeTestRule.onNodeWithTag("otg_transfer_visualizer").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+    val ltrSheetBounds = composeTestRule.onNodeWithTag("otg_transfer_sheet", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+    assertTrue(
+      "Expected LTR sheet inside visualizer bounds: sheet=$ltrSheetBounds viz=$ltrVizBounds",
+      ltrSheetBounds.left >= ltrVizBounds.left - 8f && ltrSheetBounds.right <= ltrVizBounds.right + 8f,
+    )
 
     // Completed state should keep caller's bitmap unrecycled
     composeTestRule.runOnUiThread {

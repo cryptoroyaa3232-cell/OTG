@@ -327,6 +327,7 @@ private fun OtgPrintAppShell(
           ) {
             HorizontalPager(
               state = pagerState,
+              beyondViewportPageCount = 1,
               userScrollEnabled = allowHorizontalSwipe,
               modifier = Modifier.widthIn(max = 780.dp).fillMaxSize(),
             ) { page ->
@@ -406,6 +407,8 @@ private fun OtgPrintAppShell(
                               title = selectedDocument?.displayName ?: strings.appName,
                             )
                           },
+                          onRequestThumbnail = viewModel::requestThumbnail,
+                          onLoadCropBase = viewModel::loadCropBasePage,
                         )
                       } else {
                         FilePickerScreen(
@@ -461,6 +464,9 @@ private fun OtgPrintAppShell(
                     onRetry = viewModel::startPrintJob,
                     previewBitmap = activePreviewBitmap,
                     printerLabel = activeDevice?.productName?.takeIf { it.isNotBlank() } ?: activeDevice?.vidPidKey,
+                    activeDevice = activeDevice,
+                    onOpenDevices = { viewModel.navigateTo(AppScreen.DEVICES) },
+                    onRequestPermission = { device -> viewModel.requestUsbPermission(device.systemDeviceName) },
                   )
               }
             }

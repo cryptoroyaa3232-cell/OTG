@@ -48,6 +48,25 @@ object CompatibilityEvaluator {
       RegexOption.IGNORE_CASE,
     )
 
+  // Desktop laser/inkjet vendors & models that typically speak proprietary host-based protocols
+  // (Canon UFR II LT/CAPT, HP LIDIL/PCL/GUI, Brother/Samsung GDI) rather than ESC/POS GS v 0.
+  private val PROPRIETARY_HOST_BASED_VENDORS =
+    setOf(
+      0x04A9, // Canon (e.g. MF3010 04A9:2759 -> UFR II LT / CAPT)
+      0x03F0, // HP
+      0x04F9, // Brother
+      0x04E8, // Samsung
+      0x0924, // Xerox
+      0x043D, // Lexmark
+      0x0482, // Kyocera
+    )
+
+  private val PROPRIETARY_MODEL_PATTERN =
+    Regex(
+      """\b(mf-?\d{3,4}|lbp-?\d+|i-?sensys|imageclass|pixma|capt|ufr\s*ii|laserjet|deskjet|officejet|ecotank|gdi)\b""",
+      RegexOption.IGNORE_CASE,
+    )
+
   data class EvaluationResult(
     val status: CompatibilityStatus,
     val recommendedDriver: DriverId?,
@@ -64,6 +83,27 @@ object CompatibilityEvaluator {
     productName: String?,
     interfaces: List<UsbInterfaceInfo>,
   ): EvaluationResult {
+    // 0. Explicitly block known proprietary host-based laser/inkjet printers (e.g. Canon MF3010)
+    //    because raw ESC/POS bytes will never print on UFR II LT / CAPT / GDI hardware.
+    val safeName = productName.orEmpty()
+    val looksLikeThermal =
+      vendorId in DEDICATED_THERMAL_VENDORS ||
+        (vendorId to productId) in VERIFIED_VENDOR_SPECIFIC_THERMAL_VID_PIDS ||
+        THERMAL_NAME_PATTERN.containsMatchIn(safeName)
+    if (!looksLikeThermal &&
+      (vendorId in PROPRIETARY_HOST_BASED_VENDORS || PROPRIETARY_MODEL_PATTERN.containsMatchIn(safeName))
+    ) {
+      return EvaluationResult(
+        status = CompatibilityStatus.INCOMPATIBLE_NO_DRIVER,
+        recommendedDriver = null,
+        matchedInterfaceId = null,
+        matchedAlternateSetting = null,
+        matchedInterfaceClass = null,
+        bulkOutEndpointAddress = null,
+        bulkInEndpointAddress = null,
+      )
+    }
+
     // 1. Prefer real USB Printer Class (0x07) interface with a Bulk OUT endpoint
     val printerClassIface =
       interfaces.firstOrNull { iface ->
@@ -73,11 +113,6 @@ object CompatibilityEvaluator {
     if (printerClassIface != null) {
       val bulkOut = printerClassIface.endpoints.first { it.isBulkOut }.address
       val bulkIn = printerClassIface.endpoints.firstOrNull { it.isBulkIn }?.address
-      val safeName = productName.orEmpty()
-      val looksLikeThermal =
-        vendorId in DEDICATED_THERMAL_VENDORS ||
-          (vendorId to productId) in VERIFIED_VENDOR_SPECIFIC_THERMAL_VID_PIDS ||
-          THERMAL_NAME_PATTERN.containsMatchIn(safeName)
 
       return EvaluationResult(
         status =

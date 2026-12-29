@@ -184,6 +184,17 @@ object TestPageGenerator {
     return bitmap
   }
 
+  fun generateTestPageFile(context: Context, paperSize: PaperSize, dpi: Int): File {
+    val bmp = generateTestPageBitmap(paperSize, dpi)
+    val dir = File(context.cacheDir, DocumentRenderer.ACTIVE_DOC_DIR).apply { mkdirs() }
+    val outFile = File(dir, TEST_PAGE_FILE)
+    FileOutputStream(outFile).use { fos ->
+      bmp.compress(Bitmap.CompressFormat.PNG, 100, fos)
+    }
+    bmp.recycle()
+    return outFile
+  }
+
   fun generateTestPageUri(context: Context, paperSize: PaperSize, dpi: Int): Uri {
     val bmp = generateTestPageBitmap(paperSize, dpi)
     val dir = File(context.cacheDir, SHARED_DIR).apply { mkdirs() }

@@ -233,9 +233,23 @@ data class PageEditOptions(
   val mirrorHorizontal: Boolean = false,
   val showBorder: Boolean = false,
   val showPageNumber: Boolean = false,
+  val cropLeft: Float = 0f,
+  val cropTop: Float = 0f,
+  val cropRight: Float = 1f,
+  val cropBottom: Float = 1f,
 ) {
+  val hasCrop: Boolean
+    get() =
+      cropLeft > 0.005f ||
+        cropTop > 0.005f ||
+        cropRight < 0.995f ||
+        cropBottom < 0.995f
+
   val hasEdits: Boolean
     get() = this != Default
+
+  fun resetCrop(): PageEditOptions =
+    copy(cropLeft = 0f, cropTop = 0f, cropRight = 1f, cropBottom = 1f)
 
   companion object {
     val Default = PageEditOptions()

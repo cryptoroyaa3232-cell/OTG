@@ -1,6 +1,7 @@
 package com.example.presentation
 
 import android.graphics.Bitmap
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -34,8 +35,10 @@ import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Smartphone
+import androidx.compose.material.icons.outlined.UsbOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -44,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,16 +77,17 @@ import androidx.compose.ui.unit.sp
 import com.example.core.AppStrings
 import com.example.domain.PrintJobProgress
 import com.example.domain.PrintStage
+import com.example.domain.UsbDeviceInfo
 import com.example.ui.theme.LocalStatusColors
 import com.example.ui.theme.MonoDataStyle
 import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * Hardware-authentic USB OTG paper transfer visualizer displayed on PrintStatusScreen
- * when a print job is active or has finished. Moves the real rendered page preview Bitmap
- * along the USB cable path from the phone node into the printer intake slot in both
- * RTL (Persian) and LTR (English) layouts, faithfully reflecting real PrintStage outcomes.
+ * Unified always-visible USB OTG cable & printer telemetry card on PrintStatusScreen.
+ * Shows live honest connection state (luminous cable scan sweep + soft breathing LED),
+ * embeds the expandable real printer info drawer, and animates the real rendered page
+ * preview Bitmap traveling over the USB cable whenever a job is active or finished.
  */
 @Composable
 fun OtgPaperTransferVisualizer(
@@ -91,11 +96,15 @@ fun OtgPaperTransferVisualizer(
   previewBitmap: Bitmap?,
   printerLabel: String,
   modifier: Modifier = Modifier,
+  activeDevice: UsbDeviceInfo? = null,
+  onOpenDevices: (() -> Unit)? = null,
+  onRequestPermission: ((UsbDeviceInfo) -> Unit)? = null,
 ) {
   val statusColors = LocalStatusColors.current
   val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
   val density = LocalDensity.current
 
+  val isJobIdle = progress.stage == PrintStage.IDLE
   val isPreparing =
     progress.stage == PrintStage.VALIDATING ||
       progress.stage == PrintStage.OPENING_USB ||
@@ -105,14 +114,44 @@ fun OtgPaperTransferVisualizer(
   val isFinalizing = progress.stage == PrintStage.FINALIZING
   val isCompleted = progress.stage == PrintStage.COMPLETED
   val isCancelled = progress.stage == PrintStage.CANCELLED
-  val isError = progress.stage == PrintStage.FAILED || progress.stage == PrintStage.INCOMPATIBLE
+  val isJobError = progress.stage == PrintStage.FAILED || progress.stage == PrintStage.INCOMPATIBLE
 
-  val accentColor =
+  // Derive honest idle cable posture strictly from real activeDevice metadata
+  val isDisconnected = activeDevice == null
+  val isDeviceIncompatible = activeDevice != null && !activeDevice.isCompatible
+  val isNeedsPermission = activeDevice != null && activeDevice.isCompatible && !activeDevice.hasPermission
+  val isDeviceReady = activeDevice != null && activeDevice.isCompatible && activeDevice.hasPermission
+
+  val targetAccent =
     when {
-      isError -> statusColors.error
+      isJobError -> statusColors.error
       isCancelled -> statusColors.warning
       isTransferring || isFinalizing || isCompleted -> statusColors.ready
+      isPreparing -> statusColors.info
+      // Idle real hardware states
+      isDeviceIncompatible -> statusColors.error
+      isNeedsPermission -> statusColors.warning
+      isDeviceReady -> statusColors.ready
       else -> statusColors.info
+    }
+  val accentColor by
+    animateColorAsState(
+      targetValue = targetAccent,
+      animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+      label = "otg_accent_color",
+    )
+
+  val headerPillText =
+    when {
+      isTransferring || isFinalizing -> strings.connected
+      isCompleted -> strings.outcomeSucceeded
+      isJobError -> strings.outcomeFailed
+      isCancelled -> strings.outcomeCancelled
+      isPreparing -> strings.stageValidating
+      isDeviceIncompatible -> strings.otgCableIncompatible
+      isNeedsPermission -> strings.otgCableNeedsPermission
+      isDeviceReady -> strings.otgCableReady
+      else -> strings.otgCableDisconnected
     }
 
   val infinite = rememberInfiniteTransition(label = "otg_transfer_loop")
@@ -130,33 +169,37 @@ fun OtgPaperTransferVisualizer(
       label = "sheet_travel_cycle",
     )
 
-  // Glowing USB packet pulse stream along the cable
-  val pulsePhase by
+  // Luminous cable scan sweep gliding smoothly from phone toward printer
+  val cableScanPhase by
     infinite.animateFloat(
       initialValue = 0f,
       targetValue = 1f,
       animationSpec =
         infiniteRepeatable(
-          animation = tween(durationMillis = if (isTransferring) 820 else 1450, easing = LinearEasing),
+          animation =
+            tween(
+              durationMillis = if (isTransferring) 860 else if (isDeviceReady || isPreparing) 1650 else 2400,
+              easing = LinearEasing,
+            ),
           repeatMode = RepeatMode.Restart,
         ),
-      label = "usb_cable_pulse",
+      label = "usb_cable_scan",
     )
 
-  // Subtle idle bob while validating/preparing
-  val bobPhase by
+  // Soft breathing LED & subtle preparing bob
+  val breathPhase by
     infinite.animateFloat(
       initialValue = -1f,
       targetValue = 1f,
       animationSpec =
         infiniteRepeatable(
-          animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+          animation = tween(durationMillis = if (isTransferring) 700 else 1300, easing = FastOutSlowInEasing),
           repeatMode = RepeatMode.Reverse,
         ),
-      label = "sheet_prepare_bob",
+      label = "led_breath",
     )
 
-  // Smooth spring-driven state for terminal/non-looping stages
+  // Spring-driven state for sheet position & terminal feedback
   val settledT = remember { Animatable(0.08f) }
   val shakeOffset = remember { Animatable(0f) }
   val completeFlash = remember { Animatable(0f) }
@@ -201,22 +244,24 @@ fun OtgPaperTransferVisualizer(
   }
 
   val paperT = if (isTransferring) transferCycle else settledT.value
-
-  // LED blink intensity based on real stage
   val ledAlpha =
     when {
+      isDisconnected && isJobIdle -> 0.22f
+      isJobError || isDeviceIncompatible -> 0.55f + 0.45f * (0.5f + 0.5f * breathPhase)
+      isCancelled -> 0.30f
       isCompleted -> 1f
-      isError -> 1f
-      isCancelled -> 0.25f
-      isTransferring -> 0.45f + 0.55f * (0.5f + 0.5f * sin(pulsePhase * 2f * PI.toFloat()))
-      isPreparing || isFinalizing -> 0.4f + 0.6f * (0.5f + 0.5f * sin(bobPhase * PI.toFloat()))
-      else -> 0.2f
+      else -> 0.42f + 0.58f * (0.5f + 0.5f * breathPhase)
     }
 
   val safeBitmap =
     remember(previewBitmap) {
       if (previewBitmap != null && !previewBitmap.isRecycled) previewBitmap else null
     }
+
+  val effectivePrinterLabel =
+    activeDevice?.productName?.takeIf { it.isNotBlank() }
+      ?: printerLabel.takeIf { it.isNotBlank() }
+      ?: strings.transferDefaultPrinter
 
   OutlinedSurfaceCard(
     borderColor = accentColor.copy(alpha = if (statusColors.isDark) 0.42f else 0.34f),
@@ -227,9 +272,9 @@ fun OtgPaperTransferVisualizer(
   ) {
     Column(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-      verticalArrangement = Arrangement.spacedBy(8.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      // Compact telemetry header
+      // Compact telemetry header with animated live pill
       Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -241,7 +286,7 @@ fun OtgPaperTransferVisualizer(
         ) {
           PulsingStatusDot(
             color = accentColor,
-            pulse = isPreparing || isTransferring || isFinalizing,
+            pulse = isPreparing || isTransferring || isFinalizing || isDeviceReady || isNeedsPermission,
           )
           Text(
             text = strings.transferAnimTitle,
@@ -249,7 +294,7 @@ fun OtgPaperTransferVisualizer(
             color = accentColor,
           )
         }
-        if (progress.totalPages > 0) {
+        if (progress.totalPages > 0 && !isJobIdle) {
           Surface(
             shape = RoundedCornerShape(50),
             color = accentColor.copy(alpha = 0.14f),
@@ -258,73 +303,97 @@ fun OtgPaperTransferVisualizer(
               text = "${progress.currentPage.coerceAtLeast(1)}/${progress.totalPages}",
               style = MonoDataStyle.copy(fontSize = 11.sp),
               color = accentColor,
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            )
+          }
+        } else {
+          Surface(
+            shape = RoundedCornerShape(50),
+            color = accentColor.copy(alpha = 0.14f),
+            border = BorderStroke(0.75.dp, accentColor.copy(alpha = 0.28f)),
+          ) {
+            Text(
+              text = headerPillText,
+              style = MaterialTheme.typography.labelSmall,
+              color = accentColor,
+              maxLines = 1,
+              overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
             )
           }
         }
       }
 
-      // Main animated transfer stage
+      // Main animated USB OTG cable stage
       BoxWithConstraints(
-        modifier = Modifier.fillMaxWidth().height(126.dp),
+        modifier = Modifier.fillMaxWidth().height(114.dp),
       ) {
         val boxW = with(density) { maxWidth.toPx() }
         val boxH = with(density) { maxHeight.toPx() }
         val nodeCenterOffsetPx = with(density) { 32.dp.toPx() }
-        val sheetW = 44.dp
-        val sheetH = 58.dp
+        val sheetW = 42.dp
+        val sheetH = 54.dp
         val sheetWPx = with(density) { sheetW.toPx() }
         val sheetHPx = with(density) { sheetH.toPx() }
         val bobPx = with(density) { 3.dp.toPx() }
         val archPx = with(density) { 10.dp.toPx() }
 
-        // Physical X coordinates always align with RTL/LTR Row placement of Phone & Printer
         val startX = if (isRtl) boxW - nodeCenterOffsetPx else nodeCenterOffsetPx
         val endX = if (isRtl) nodeCenterOffsetPx else boxW - nodeCenterOffsetPx
         val cableY = boxH * 0.44f
         val cableMinX = minOf(startX, endX)
         val cableMaxX = maxOf(startX, endX)
 
-        // Draw USB cable, collars, active pulses, and printer intake glow
         Canvas(modifier = Modifier.fillMaxSize()) {
-          // Soft ambient phosphor glow behind the cable mid-section
           val midX = (startX + endX) / 2f
+          val cableSpan = (cableMaxX - cableMinX).coerceAtLeast(1f)
+
+          // Ambient glow wash behind the cable arc
+          val glowAlpha =
+            when {
+              isTransferring -> 0.24f
+              isDeviceReady && isJobIdle -> 0.14f
+              isDisconnected && isJobIdle -> 0.05f
+              else -> 0.10f
+            }
           drawCircle(
             brush =
               Brush.radialGradient(
-                colors = listOf(accentColor.copy(alpha = if (isTransferring) 0.22f else 0.10f), Color.Transparent),
+                colors = listOf(accentColor.copy(alpha = glowAlpha), Color.Transparent),
                 center = Offset(midX, cableY),
-                radius = (cableMaxX - cableMinX) * 0.55f,
+                radius = cableSpan * 0.56f,
               ),
-            radius = (cableMaxX - cableMinX) * 0.55f,
+            radius = cableSpan * 0.56f,
             center = Offset(midX, cableY),
           )
 
-          // Slight downward graceful cable arc
           val cablePath =
             Path().apply {
               moveTo(startX, cableY)
               quadraticTo(midX, cableY + archPx * 1.4f, endX, cableY)
             }
 
-          // Recessed cable shadow/track
+          // Recessed cable jacket track
           drawPath(
             path = cablePath,
             color = if (statusColors.isDark) Color(0xFF1F2B24) else Color(0xFFD5DFDA),
             style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round),
           )
 
-          // Active inner bus line (dashed when preparing, solid when transferring/done)
+          // Core bus line: dashed when disconnected/preparing/awaiting permission, solid otherwise
+          val useDash = isPreparing || (isJobIdle && (isDisconnected || isNeedsPermission))
           val pathEffect =
-            if (isPreparing) PathEffect.dashPathEffect(floatArrayOf(14f, 10f), -pulsePhase * 48f)
-            else null
+            if (useDash) {
+              val dashPhase = if (isDisconnected && isJobIdle) 0f else -cableScanPhase * 48f
+              PathEffect.dashPathEffect(floatArrayOf(14f, 10f), dashPhase)
+            } else null
+
           drawPath(
             path = cablePath,
-            color = accentColor.copy(alpha = if (isCancelled || isError) 0.7f else 0.85f),
+            color = accentColor.copy(alpha = if (isDisconnected && isJobIdle) 0.35f else 0.78f),
             style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round, pathEffect = pathEffect),
           )
 
-          // Helper evaluating quadratic bezier point along the cable
           fun cablePoint(u: Float): Offset {
             val t = u.coerceIn(0f, 1f)
             val inv = 1f - t
@@ -333,20 +402,35 @@ fun OtgPaperTransferVisualizer(
             return Offset(x, y)
           }
 
-          // Animated glowing USB data packets racing from phone to printer
-          if (isPreparing || isTransferring || isFinalizing) {
-            val count = if (isTransferring) 3 else 2
-            for (i in 0 until count) {
-              val u = (pulsePhase + i.toFloat() / count) % 1f
+          // Luminous cable scan sweep (soft glowing beam gliding from phone to printer)
+          val showScanSweep =
+            isTransferring || isPreparing || isFinalizing || (isJobIdle && (isDeviceReady || isNeedsPermission))
+          if (showScanSweep) {
+            val beamHead = cablePoint(cableScanPhase)
+            val beamRadius = if (isTransferring) 22.dp.toPx() else 18.dp.toPx()
+            drawCircle(
+              brush =
+                Brush.radialGradient(
+                  colors = listOf(accentColor.copy(alpha = if (isTransferring) 0.65f else 0.42f), Color.Transparent),
+                  center = beamHead,
+                  radius = beamRadius,
+                ),
+              radius = beamRadius,
+              center = beamHead,
+            )
+            // Crisp traveling light core
+            val packetCount = if (isTransferring) 3 else 1
+            for (i in 0 until packetCount) {
+              val u = (cableScanPhase + i.toFloat() / packetCount) % 1f
               val p = cablePoint(u)
               drawCircle(
                 color = accentColor.copy(alpha = 0.28f),
-                radius = 9.dp.toPx(),
+                radius = if (isTransferring) 8.dp.toPx() else 6.dp.toPx(),
                 center = p,
               )
               drawCircle(
-                color = accentColor,
-                radius = 3.5.dp.toPx(),
+                color = if (statusColors.isDark) Color.White.copy(alpha = 0.92f) else accentColor,
+                radius = 2.8.dp.toPx(),
                 center = p,
               )
             }
@@ -362,7 +446,7 @@ fun OtgPaperTransferVisualizer(
             )
           }
 
-          // Compact USB-C / OTG collar caps hugging the Phone & Printer edges
+          // USB-C / OTG collar caps hugging Phone & Printer nodes
           val collarOffset = 28.dp.toPx()
           val leftCollarX = cableMinX + collarOffset - 4.dp.toPx()
           val rightCollarX = cableMaxX - collarOffset - 4.dp.toPx()
@@ -381,16 +465,14 @@ fun OtgPaperTransferVisualizer(
           )
         }
 
-        // Source Phone node (start side: left in LTR, right in RTL)
+        // Source Phone node
         Column(
-          modifier =
-            Modifier.align(Alignment.CenterStart)
-              .width(64.dp),
+          modifier = Modifier.align(Alignment.CenterStart).width(64.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
           Surface(
-            modifier = Modifier.size(54.dp),
+            modifier = Modifier.size(52.dp),
             shape = RoundedCornerShape(16.dp),
             color = statusColors.glassElevated,
             border =
@@ -404,7 +486,7 @@ fun OtgPaperTransferVisualizer(
                 imageVector = Icons.Outlined.Smartphone,
                 contentDescription = strings.transferSourcePhone,
                 tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(26.dp),
+                modifier = Modifier.size(25.dp),
               )
             }
           }
@@ -418,26 +500,27 @@ fun OtgPaperTransferVisualizer(
           )
         }
 
-        // Destination OTG Printer node (end side: right in LTR, left in RTL)
+        // Destination OTG Printer node with breathing hardware LED
         Column(
-          modifier =
-            Modifier.align(Alignment.CenterEnd)
-              .width(68.dp),
+          modifier = Modifier.align(Alignment.CenterEnd).width(70.dp),
           horizontalAlignment = Alignment.CenterHorizontally,
-          verticalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-          Box(modifier = Modifier.size(56.dp)) {
+          Box(modifier = Modifier.size(54.dp)) {
             Surface(
               modifier = Modifier.fillMaxSize(),
               shape = RoundedCornerShape(17.dp),
               color =
-                if (isCompleted) statusColors.readyContainer
-                else if (isError) statusColors.errorContainer
-                else statusColors.glassElevated,
+                when {
+                  isCompleted -> statusColors.readyContainer
+                  isJobError || (isJobIdle && isDeviceIncompatible) -> statusColors.errorContainer
+                  isJobIdle && isNeedsPermission -> statusColors.warningContainer
+                  else -> statusColors.glassElevated
+                },
               border =
                 BorderStroke(
                   1.4.dp,
-                  accentColor.copy(alpha = if (isTransferring || isCompleted || isError) 0.72f else 0.35f),
+                  accentColor.copy(alpha = if (isDisconnected && isJobIdle) 0.30f else 0.72f),
                 ),
             ) {
               Box(contentAlignment = Alignment.Center) {
@@ -445,28 +528,44 @@ fun OtgPaperTransferVisualizer(
                   imageVector =
                     when {
                       isCompleted -> Icons.Outlined.CheckCircle
-                      isError -> Icons.Outlined.ErrorOutline
+                      isJobError || (isJobIdle && isDeviceIncompatible) -> Icons.Outlined.ErrorOutline
                       isCancelled -> Icons.Outlined.Cancel
+                      isJobIdle && isDisconnected -> Icons.Outlined.UsbOff
+                      isJobIdle && isNeedsPermission -> Icons.Outlined.LockOpen
                       else -> Icons.Outlined.Print
                     },
-                  contentDescription = printerLabel,
+                  contentDescription = effectivePrinterLabel,
                   tint = accentColor,
-                  modifier = Modifier.size(26.dp),
+                  modifier = Modifier.size(25.dp),
                 )
               }
             }
-            // Tiny hardware status LED indicator
+            // Soft breathing LED halo + diode
             Box(
               modifier =
                 Modifier.align(Alignment.TopEnd)
-                  .offset(x = (-5).dp, y = 5.dp)
-                  .size(7.dp)
-                  .clip(CircleShape)
-                  .background(accentColor.copy(alpha = ledAlpha)),
-            )
+                  .offset(x = (-4).dp, y = 4.dp)
+                  .size(11.dp),
+              contentAlignment = Alignment.Center,
+            ) {
+              if (!(isDisconnected && isJobIdle)) {
+                Box(
+                  modifier =
+                    Modifier.size(11.dp)
+                      .clip(CircleShape)
+                      .background(accentColor.copy(alpha = ledAlpha * 0.32f)),
+                )
+              }
+              Box(
+                modifier =
+                  Modifier.size(6.dp)
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = ledAlpha)),
+              )
+            }
           }
           Text(
-            text = printerLabel,
+            text = if (isDisconnected && isJobIdle) strings.disconnected else effectivePrinterLabel,
             style = MonoDataStyle.copy(fontSize = 10.sp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -475,113 +574,121 @@ fun OtgPaperTransferVisualizer(
           )
         }
 
-        // Traveling Real Page Preview Bitmap sliding along the USB cable path
-        val travelStartCenterX = if (isRtl) boxW - nodeCenterOffsetPx * 1.45f else nodeCenterOffsetPx * 1.45f
-        val travelEndCenterX = if (isRtl) nodeCenterOffsetPx * 1.15f else boxW - nodeCenterOffsetPx * 1.15f
-        val currentCenterX = travelStartCenterX + (travelEndCenterX - travelStartCenterX) * paperT
-        val arcLift = sin(paperT * PI.toFloat())
-        val baseCenterY = cableY - with(density) { 4.dp.toPx() } + archPx * 0.45f * arcLift
-        val bobOffset = if (isPreparing) bobPhase * bobPx else 0f
+        // Traveling real page preview sheet (only visible once a print job starts)
+        if (!isJobIdle) {
+          val travelStartCenterX = if (isRtl) boxW - nodeCenterOffsetPx * 1.45f else nodeCenterOffsetPx * 1.45f
+          val travelEndCenterX = if (isRtl) nodeCenterOffsetPx * 1.15f else boxW - nodeCenterOffsetPx * 1.15f
+          val currentCenterX = travelStartCenterX + (travelEndCenterX - travelStartCenterX) * paperT
+          val arcLift = sin(paperT * PI.toFloat())
+          val baseCenterY = cableY - with(density) { 4.dp.toPx() } + archPx * 0.45f * arcLift
+          val bobOffset = if (isPreparing) breathPhase * bobPx else 0f
 
-        val sheetScale =
-          when {
-            isCompleted -> 0.42f
-            isFinalizing -> 0.62f
-            isTransferring && paperT > 0.72f -> 1f - ((paperT - 0.72f) / 0.28f) * 0.48f
-            isTransferring && paperT < 0.14f -> 0.76f + (paperT / 0.14f) * 0.24f
-            isPreparing -> 0.94f
-            else -> 0.92f
-          }
-        val sheetAlpha =
-          when {
-            isCompleted -> 0f
-            isTransferring && paperT > 0.80f -> (1f - (paperT - 0.80f) / 0.20f).coerceIn(0f, 1f)
-            isTransferring && paperT < 0.10f -> (paperT / 0.10f).coerceIn(0f, 1f)
-            isCancelled -> 0.78f
-            else -> 1f
-          }
-        val tiltSign = if (isRtl) -1f else 1f
-        val sheetRotation =
-          if (isTransferring) tiltSign * 7f * sin(paperT * PI.toFloat())
-          else if (isError) tiltSign * -6f
-          else 0f
+          val sheetScale =
+            when {
+              isCompleted -> 0.42f
+              isFinalizing -> 0.62f
+              isTransferring && paperT > 0.72f -> 1f - ((paperT - 0.72f) / 0.28f) * 0.48f
+              isTransferring && paperT < 0.14f -> 0.76f + (paperT / 0.14f) * 0.24f
+              isPreparing -> 0.94f
+              else -> 0.92f
+            }
+          val sheetAlpha =
+            when {
+              isCompleted -> 0f
+              isTransferring && paperT > 0.80f -> (1f - (paperT - 0.80f) / 0.20f).coerceIn(0f, 1f)
+              isTransferring && paperT < 0.10f -> (paperT / 0.10f).coerceIn(0f, 1f)
+              isCancelled -> 0.78f
+              else -> 1f
+            }
+          val tiltSign = if (isRtl) -1f else 1f
+          val sheetRotation =
+            if (isTransferring) tiltSign * 7f * sin(paperT * PI.toFloat())
+            else if (isJobError) tiltSign * -6f
+            else 0f
 
-        val sheetTranslationX = currentCenterX - sheetWPx / 2f + shakeOffset.value
-        val sheetTranslationY = baseCenterY - sheetHPx / 2f + bobOffset
+          val sheetTranslationX = currentCenterX - sheetWPx / 2f + shakeOffset.value
+          val sheetTranslationY = baseCenterY - sheetHPx / 2f + bobOffset
 
-        if (sheetAlpha > 0.01f) {
-          Surface(
-            modifier =
-              Modifier.align(Alignment.TopStart)
-                .size(width = sheetW, height = sheetH)
-                .graphicsLayer {
-                  translationX = sheetTranslationX
-                  translationY = sheetTranslationY
-                  scaleX = sheetScale
-                  scaleY = sheetScale
-                  rotationZ = sheetRotation
-                  alpha = sheetAlpha
-                }
-                .shadow(
-                  elevation = if (isTransferring) 10.dp else 6.dp,
-                  shape = RoundedCornerShape(7.dp),
-                  ambientColor = accentColor.copy(alpha = 0.5f),
-                  spotColor = accentColor.copy(alpha = 0.6f),
-                ),
-            shape = RoundedCornerShape(7.dp),
-            color = Color.White,
-            border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.85f)),
-          ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-              if (safeBitmap != null) {
-                Image(
-                  bitmap = safeBitmap.asImageBitmap(),
-                  contentDescription = strings.transferAnimContentDesc,
-                  contentScale = ContentScale.Crop,
-                  modifier = Modifier.fillMaxSize(),
-                )
-              } else {
-                // Minimal glass paper fallback when no preview Bitmap was rendered prior to printing
-                Column(
-                  modifier = Modifier.fillMaxSize().padding(6.dp),
-                  verticalArrangement = Arrangement.spacedBy(4.dp),
-                  horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                  Icon(
-                    imageVector = Icons.Outlined.Description,
-                    contentDescription = null,
-                    tint = Color(0xFF1F2937),
-                    modifier = Modifier.size(16.dp),
+          if (sheetAlpha > 0.01f) {
+            Surface(
+              modifier =
+                Modifier.align(AbsoluteAlignment.TopLeft)
+                  .size(width = sheetW, height = sheetH)
+                  .testTag("otg_transfer_sheet")
+                  .graphicsLayer {
+                    translationX = sheetTranslationX
+                    translationY = sheetTranslationY
+                    scaleX = sheetScale
+                    scaleY = sheetScale
+                    rotationZ = sheetRotation
+                    alpha = sheetAlpha
+                  }
+                  .shadow(
+                    elevation = if (isTransferring) 10.dp else 6.dp,
+                    shape = RoundedCornerShape(7.dp),
+                    ambientColor = accentColor.copy(alpha = 0.5f),
+                    spotColor = accentColor.copy(alpha = 0.6f),
+                  ),
+              shape = RoundedCornerShape(7.dp),
+              color = Color.White,
+              border = BorderStroke(1.2.dp, accentColor.copy(alpha = 0.85f)),
+            ) {
+              Box(modifier = Modifier.fillMaxSize()) {
+                if (safeBitmap != null) {
+                  Image(
+                    bitmap = safeBitmap.asImageBitmap(),
+                    contentDescription = strings.transferAnimContentDesc,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                   )
-                  repeat(4) { idx ->
-                    Box(
-                      modifier =
-                        Modifier.fillMaxWidth(if (idx == 3) 0.65f else 0.9f)
-                          .height(2.5.dp)
-                          .clip(RoundedCornerShape(2.dp))
-                          .background(Color(0xFFCBD5E1))
+                } else {
+                  Column(
+                    modifier = Modifier.fillMaxSize().padding(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                  ) {
+                    Icon(
+                      imageVector = Icons.Outlined.Description,
+                      contentDescription = null,
+                      tint = Color(0xFF1F2937),
+                      modifier = Modifier.size(16.dp),
                     )
+                    repeat(4) { idx ->
+                      Box(
+                        modifier =
+                          Modifier.fillMaxWidth(if (idx == 3) 0.65f else 0.9f)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color(0xFFCBD5E1))
+                      )
+                    }
                   }
                 }
-              }
-
-              // Crisp phosphor scanline shimmer while entering the printer
-              if (isTransferring || isFinalizing) {
-                Box(
-                  modifier =
-                    Modifier.fillMaxWidth()
-                      .height(3.dp)
-                      .align(Alignment.TopCenter)
-                      .graphicsLayer {
-                        translationY = (pulsePhase * with(density) { sheetH.toPx() })
-                      }
-                      .background(accentColor.copy(alpha = 0.72f))
-                )
+                if (isTransferring || isFinalizing) {
+                  Box(
+                    modifier =
+                      Modifier.fillMaxWidth()
+                        .height(3.dp)
+                        .align(Alignment.TopCenter)
+                        .graphicsLayer {
+                          translationY = (cableScanPhase * with(density) { sheetH.toPx() })
+                        }
+                        .background(accentColor.copy(alpha = 0.72f))
+                  )
+                }
               }
             }
           }
         }
       }
+
+      // Integrated real printer telemetry & expandable technical details section
+      OtgPrinterInfoSection(
+        strings = strings,
+        activeDevice = activeDevice,
+        onOpenDevices = onOpenDevices,
+        onRequestPermission = onRequestPermission,
+      )
     }
   }
 }

@@ -35,7 +35,10 @@ data class PreviewState(
   val pageIndex: Int = 0,
   val bitmap: Bitmap? = null,
   val thermalBitmap: Bitmap? = null,
+  val cropBaseBitmap: Bitmap? = null,
+  val thumbnails: Map<Int, Bitmap> = emptyMap(),
   val isLoading: Boolean = false,
+  val isCropBaseLoading: Boolean = false,
   val errorMessage: String? = null,
 )
 
@@ -108,8 +111,10 @@ class OtgPrintViewModel(private val container: AppContainer) : ViewModel() {
   private var activePrintJob: Job? = null
   private var previewJob: Job? = null
   private var thermalJob: Job? = null
+  private var cropBaseJob: Job? = null
   private var recountJob: Job? = null
   private var documentInspectJob: Job? = null
+  private val thumbnailJobs = mutableMapOf<Int, Job>()
 
   init {
     viewModelScope.launch {
@@ -225,6 +230,9 @@ class OtgPrintViewModel(private val container: AppContainer) : ViewModel() {
           .onSuccess { doc ->
             _selectedDocument.value = doc
             _printConfig.update { it.copy(printAllPages = true, customPageRange = "") }
+            thumbnailJobs.values.forEach { it.cancel() }
+            thumbnailJobs.clear()
+            cropBaseJob?.cancel()
             // Drop reference safely instead of calling recycle() while Compose may draw the frame
             _previewState.value = PreviewState(pageIndex = 0, bitmap = null, isLoading = false)
             loadPreviewPage(0)
@@ -239,11 +247,15 @@ class OtgPrintViewModel(private val container: AppContainer) : ViewModel() {
     documentInspectJob?.cancel()
     previewJob?.cancel()
     thermalJob?.cancel()
+    cropBaseJob?.cancel()
     recountJob?.cancel()
+    thumbnailJobs.values.forEach { it.cancel() }
+    thumbnailJobs.clear()
     // Never synchronously recycle() a Bitmap still held by Compose State (prevents "recycled bitmap" crash)
     _selectedDocument.value = null
     _previewState.value = PreviewState()
     _fileError.value = null
+    viewModelScope.launch(Dispatchers.IO) { documentRenderer.clearActiveCache() }
   }
 
   fun loadPreviewPage(pageIndex: Int) {
@@ -252,7 +264,14 @@ class OtgPrintViewModel(private val container: AppContainer) : ViewModel() {
     previewJob?.cancel()
     previewJob =
       viewModelScope.launch(Dispatchers.IO) {
-        _previewState.update { it.copy(pageIndex = clamped, isLoading = true, errorMessage = null) }
+        _previewState.update {
+          it.copy(
+            pageIndex = clamped,
+            cropBaseBitmap = if (it.pageIndex != clamped) null else it.cropBaseBitmap,
+            isLoading = true,
+            errorMessage = null,
+          )
+        }
         val cfg = _printConfig.value
         val result =
           documentRenderer.renderPage(
@@ -323,6 +342,69 @@ class OtgPrintViewModel(private val container: AppContainer) : ViewModel() {
           )
         if (!isActive) return@launch
         _previewState.update { it.copy(thermalBitmap = thermal) }
+      }
+  }
+
+  /** Renders an uncropped page frame for the interactive Crop Mode overlay. */
+  fun loadCropBasePage() {
+    val doc = _selectedDocument.value ?: return
+    val pageIdx = _previewState.value.pageIndex
+    val cfg = _printConfig.value
+    cropBaseJob?.cancel()
+    cropBaseJob =
+      viewModelScope.launch(Dispatchers.IO) {
+        _previewState.update { it.copy(isCropBaseLoading = true) }
+        val result =
+          documentRenderer.renderPage(
+            document = doc,
+            pageIndex = pageIdx,
+            paperSize = cfg.paperSize,
+            dpi = cfg.dpi,
+            maxWidthPx = 900,
+            editOptions = com.example.domain.PageEditOptions.Default,
+          )
+        if (!isActive) return@launch
+        _previewState.update {
+          it.copy(
+            cropBaseBitmap = result.getOrNull(),
+            isCropBaseLoading = false,
+          )
+        }
+      }
+  }
+
+  /** Lazily renders a bounded low-resolution thumbnail for multi-page strip navigation. */
+  fun requestThumbnail(pageIndex: Int) {
+    val doc = _selectedDocument.value ?: return
+    if (doc.pageCount <= 1 || pageIndex !in 0 until doc.pageCount) return
+    if (_previewState.value.thumbnails.containsKey(pageIndex)) return
+    if (thumbnailJobs[pageIndex]?.isActive == true) return
+    val cfg = _printConfig.value
+    thumbnailJobs[pageIndex] =
+      viewModelScope.launch(Dispatchers.IO) {
+        val res =
+          documentRenderer.renderThumbnail(
+            document = doc,
+            pageIndex = pageIndex,
+            paperSize = cfg.paperSize,
+            dpi = cfg.dpi,
+            thumbWidthPx = 128,
+          )
+        if (!isActive) return@launch
+        val bmp = res.getOrNull() ?: return@launch
+        _previewState.update { state ->
+          if (state.thumbnails.containsKey(pageIndex)) state
+          else {
+            val updated = state.thumbnails.toMutableMap()
+            // Cap in-memory thumbnails safely at 30 entries to avoid unbounded RAM growth
+            if (updated.size >= 30) {
+              val oldestKey = updated.keys.firstOrNull { it != state.pageIndex }
+              if (oldestKey != null) updated.remove(oldestKey)
+            }
+            updated[pageIndex] = bmp
+            state.copy(thumbnails = updated)
+          }
+        }
       }
   }
 
@@ -437,11 +519,13 @@ class OtgPrintViewModel(private val container: AppContainer) : ViewModel() {
         val cfg = _printConfig.value
         val uriResult =
           runCatching {
-            com.example.rendering.TestPageGenerator.generateTestPageUri(
-              context = appContext,
-              paperSize = cfg.paperSize,
-              dpi = cfg.dpi,
-            )
+            val file =
+              com.example.rendering.TestPageGenerator.generateTestPageFile(
+                context = appContext,
+                paperSize = cfg.paperSize,
+                dpi = cfg.dpi,
+              )
+            Uri.fromFile(file)
           }
         if (!isActive) return@launch
         uriResult

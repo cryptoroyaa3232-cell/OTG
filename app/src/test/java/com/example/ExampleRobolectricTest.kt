@@ -227,4 +227,35 @@ class ExampleRobolectricTest {
     testBmp.recycle()
     thermal.recycle()
   }
+
+  @Test
+  fun `document renderer decodes local cached image and reports missing file clearly`() = runTest {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val renderer = com.example.rendering.DocumentRenderer(context)
+    val file = com.example.rendering.TestPageGenerator.generateTestPageFile(
+      context = context,
+      paperSize = com.example.domain.PaperSize.THERMAL_58,
+      dpi = 203,
+    )
+    val doc =
+      com.example.domain.SelectedDocument(
+        uriString = android.net.Uri.fromFile(file).toString(),
+        displayName = file.name,
+        mimeType = "image/png",
+        type = com.example.domain.DocumentType.IMAGE,
+        sizeBytes = file.length(),
+        pageCount = 1,
+      )
+    val rendered = renderer.renderPage(doc, pageIndex = 0, paperSize = com.example.domain.PaperSize.THERMAL_58, dpi = 203)
+    assertTrue("Expected image render success, got: ${rendered.exceptionOrNull()}", rendered.isSuccess)
+    val bmp = rendered.getOrThrow()
+    assertEquals(0, bmp.width % 8)
+    bmp.recycle()
+
+    // Deleting cached local file must yield a descriptive failure instead of crashing
+    assertTrue(file.delete())
+    val missing = renderer.renderPage(doc, pageIndex = 0, paperSize = com.example.domain.PaperSize.THERMAL_58, dpi = 203)
+    assertTrue("Expected failure for deleted cache file", missing.isFailure)
+    assertTrue(missing.exceptionOrNull()?.message?.contains("missing", ignoreCase = true) == true)
+  }
 }

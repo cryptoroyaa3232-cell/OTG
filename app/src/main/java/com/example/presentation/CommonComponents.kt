@@ -13,10 +13,10 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -58,11 +59,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -102,47 +106,59 @@ fun DotMatrixBackdrop(
   val dotColor = statusColors.dotMatrix
   val glowColor = statusColors.phosphorGlow
 
-  Box(modifier = modifier.fillMaxSize().background(bg)) {
-    Canvas(modifier = Modifier.fillMaxSize()) {
-      val w = size.width
-      val h = size.height
-      // Top-end soft emerald phosphor bloom
-      drawCircle(
-        brush =
-          Brush.radialGradient(
-            colors = listOf(glowColor, Color.Transparent),
-            center = Offset(w * 0.85f, h * 0.08f),
-            radius = maxOf(w, h) * 0.52f,
-          ),
-        radius = maxOf(w, h) * 0.52f,
-        center = Offset(w * 0.85f, h * 0.08f),
-      )
-      // Subtle lower-left ambient wash behind floating dock
-      drawCircle(
-        brush =
-          Brush.radialGradient(
-            colors = listOf(glowColor.copy(alpha = glowColor.alpha * 0.55f), Color.Transparent),
-            center = Offset(w * 0.18f, h * 0.90f),
-            radius = maxOf(w, h) * 0.48f,
-          ),
-        radius = maxOf(w, h) * 0.48f,
-        center = Offset(w * 0.18f, h * 0.90f),
-      )
-      // Fine engineering dot-matrix pattern
-      val step = 22.dp.toPx()
-      val radius = 1.05.dp.toPx()
-      var y = step * 0.5f
-      while (y < h) {
-        var x = step * 0.5f
-        while (x < w) {
-          drawCircle(color = dotColor, radius = radius, center = Offset(x, y))
-          x += step
-        }
-        y += step
-      }
-    }
-    content()
-  }
+  Box(
+    modifier =
+      modifier
+        .fillMaxSize()
+        .background(bg)
+        .drawWithCache {
+          val w = size.width
+          val h = size.height
+          val maxDim = maxOf(w, h)
+          val topCenter = Offset(w * 0.85f, h * 0.08f)
+          val topRadius = maxDim * 0.52f
+          val topBrush =
+            Brush.radialGradient(
+              colors = listOf(glowColor, Color.Transparent),
+              center = topCenter,
+              radius = topRadius,
+            )
+          val bottomCenter = Offset(w * 0.18f, h * 0.90f)
+          val bottomRadius = maxDim * 0.48f
+          val bottomBrush =
+            Brush.radialGradient(
+              colors = listOf(glowColor.copy(alpha = glowColor.alpha * 0.55f), Color.Transparent),
+              center = bottomCenter,
+              radius = bottomRadius,
+            )
+          val step = 22.dp.toPx()
+          val dotDiameter = 2.1.dp.toPx()
+          val dots = ArrayList<Offset>(((w / step).toInt() + 1) * ((h / step).toInt() + 1))
+          var y = step * 0.5f
+          while (y < h) {
+            var x = step * 0.5f
+            while (x < w) {
+              dots.add(Offset(x, y))
+              x += step
+            }
+            y += step
+          }
+          onDrawBehind {
+            drawCircle(brush = topBrush, radius = topRadius, center = topCenter)
+            drawCircle(brush = bottomBrush, radius = bottomRadius, center = bottomCenter)
+            if (dots.isNotEmpty()) {
+              drawPoints(
+                points = dots,
+                pointMode = PointMode.Points,
+                color = dotColor,
+                strokeWidth = dotDiameter,
+                cap = StrokeCap.Round,
+              )
+            }
+          }
+        },
+    content = content,
+  )
 }
 
 /**
@@ -182,12 +198,18 @@ fun FloatingPillDock(
 ) {
   val statusColors = LocalStatusColors.current
   val haptics = LocalHapticFeedback.current
-  val dockShape = RoundedCornerShape(34.dp)
+  val dockShape = RoundedCornerShape(38.dp)
 
+  val bgFade = MaterialTheme.colorScheme.background
   Box(
     modifier =
       modifier
         .fillMaxWidth()
+        .background(
+          Brush.verticalGradient(
+            colors = listOf(Color.Transparent, bgFade.copy(alpha = 0.72f), bgFade.copy(alpha = 0.92f)),
+          )
+        )
         .windowInsetsPadding(WindowInsets.navigationBars)
         .padding(horizontal = 12.dp, vertical = 10.dp),
     contentAlignment = Alignment.Center,
@@ -195,6 +217,7 @@ fun FloatingPillDock(
     Box(
       modifier =
         Modifier.widthIn(max = 560.dp)
+          .heightIn(min = 68.dp)
           .shadow(
             elevation = if (statusColors.isDark) 24.dp else 16.dp,
             shape = dockShape,
@@ -214,10 +237,11 @@ fun FloatingPillDock(
               ),
             shape = dockShape,
           ),
+      contentAlignment = Alignment.Center,
     ) {
       Row(
-        modifier = Modifier.padding(horizontal = 6.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         items.forEach { item ->
@@ -238,25 +262,26 @@ fun FloatingPillDock(
             )
           val horizontalPad by
             animateDpAsState(
-              targetValue = if (selected) 13.dp else 9.dp,
-              animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+              targetValue = if (selected) 16.dp else 11.dp,
+              animationSpec = spring(dampingRatio = 0.74f, stiffness = 400f),
               label = "dock_pill_pad",
             )
 
           Box(
             modifier =
               Modifier.minimumInteractiveComponentSize()
+                .heightIn(min = 56.dp)
                 .then(
                   if (selected) {
                     Modifier.shadow(
                       elevation = 10.dp,
-                      shape = RoundedCornerShape(26.dp),
+                      shape = RoundedCornerShape(30.dp),
                       ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
                       spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
                     )
                   } else Modifier
                 )
-                .clip(RoundedCornerShape(26.dp))
+                .clip(RoundedCornerShape(30.dp))
                 .background(pillColor)
                 .clickable(
                   role = Role.Tab,
@@ -268,19 +293,19 @@ fun FloatingPillDock(
                   },
                 )
                 .testTag(item.testTag)
-                .padding(horizontal = horizontalPad, vertical = 10.dp),
+                .padding(horizontal = horizontalPad, vertical = 7.dp),
             contentAlignment = Alignment.Center,
           ) {
-            Row(
-              verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Column(
+              horizontalAlignment = Alignment.CenterHorizontally,
+              verticalArrangement = Arrangement.Center,
             ) {
               Box {
                 Icon(
                   imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
                   contentDescription = item.label,
                   tint = iconTint,
-                  modifier = Modifier.size(21.dp),
+                  modifier = Modifier.size(22.dp),
                 )
                 if (item.showLiveDot && !selected) {
                   Box(
@@ -295,15 +320,18 @@ fun FloatingPillDock(
               }
               AnimatedVisibility(
                 visible = selected,
-                enter = fadeIn(tween(160)) + expandHorizontally(spring(dampingRatio = 0.75f, stiffness = 420f)),
-                exit = fadeOut(tween(120)) + shrinkHorizontally(tween(140)),
+                enter = fadeIn(tween(150)) + expandVertically(spring(dampingRatio = 0.76f, stiffness = 420f)),
+                exit = fadeOut(tween(110)) + shrinkVertically(tween(130)),
               ) {
                 Text(
                   text = item.label,
-                  style = MaterialTheme.typography.labelMedium,
+                  style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onPrimary,
                   maxLines = 1,
+                  softWrap = false,
                   overflow = TextOverflow.Ellipsis,
+                  textAlign = TextAlign.Center,
+                  modifier = Modifier.padding(top = 2.dp),
                 )
               }
             }
