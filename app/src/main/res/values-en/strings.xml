@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">OTG Print</string>
+    <string name="cd_app_logo">OTG Print logo</string>
+    <string name="cd_toggle_theme">Toggle light and dark theme</string>
+    <string name="cd_toggle_language">Switch language between Persian and English</string>
+    <string name="cd_refresh_usb">Refresh USB devices</string>
+    <string name="cd_delete_item">Delete item</string>
+    <string name="cd_page_prev">Previous page</string>
+    <string name="cd_page_next">Next page</string>
+    <string name="cd_zoom_in">Zoom in</string>
+    <string name="cd_zoom_out">Zoom out</string>
+    <string name="cd_back">Back</string>
+</resources>

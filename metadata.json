@@ -1,0 +1,6 @@
+{
+  "name": "OTG Print",
+  "description": "اپلیکیشن بومی اندروید برای شناسایی، مدیریت و چاپ مستقیم اسناد و رسیدها از طریق کابل USB OTG",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

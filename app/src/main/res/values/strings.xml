@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">OTG Print</string>
+    <string name="cd_app_logo">نشان OTG Print</string>
+    <string name="cd_toggle_theme">تغییر پوسته روشن و تاریک</string>
+    <string name="cd_toggle_language">تغییر زبان فارسی و انگلیسی</string>
+    <string name="cd_refresh_usb">بازخوانی دستگاه‌های USB</string>
+    <string name="cd_delete_item">حذف مورد</string>
+    <string name="cd_page_prev">صفحه قبلی</string>
+    <string name="cd_page_next">صفحه بعدی</string>
+    <string name="cd_zoom_in">بزرگ‌نمایی</string>
+    <string name="cd_zoom_out">کوچک‌نمایی</string>
+    <string name="cd_back">بازگشت</string>
+</resources>
